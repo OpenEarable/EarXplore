@@ -95,6 +95,8 @@ def pr_body(categorised, review, issue, run_url):
               '(Files changed → ⋯ → Edit file), and delete the rows of studies that should not go in.',
               '3. Add the label **`ready`** to this PR. The studies are then merged into data.csv and bibtexs.bib.',
               '',
+              'The IDs are provisional: at the merge, the studies are numbered after the last study in data.csv.',
+              '',
               'Studies without full text ("no open-access PDF" in Extraction) were categorised from title and abstract only, '
               'so check them more closely.']
     return '\n'.join(lines) + '\n'

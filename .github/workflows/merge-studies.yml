@@ -26,6 +26,21 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      # Brings in studies merged by other PRs since this one was opened, so the new
+      # studies are numbered after them and the PR merges without conflicts
+      - name: Update the PR branch from the base branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          if ! git merge --no-edit "origin/$BASE"; then
+            gh pr comment "$PR" --body "**Merge refused**: this PR conflicts with \`$BASE\`. Resolve the conflict, then add the label \`ready\` again."
+            gh pr edit "$PR" --remove-label ready
+            exit 1
+          fi
+        env:
+          BASE: ${{ github.base_ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -50,8 +65,6 @@ jobs:
             gh pr edit "$PR" --remove-label ready
             exit 1
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
           git rm -r -f -q "$ACCEPTED"
           git add datasets/data.csv datasets/bibtexs.bib
           git commit -m "Merge the reviewed studies of PR #$PR into data.csv and bibtexs.bib"

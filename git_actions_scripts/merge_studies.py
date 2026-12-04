@@ -3,11 +3,13 @@
 Input: categorised.csv from categorise_proposed.py, after the review (rejected rows
 deleted, values corrected), and proposed.bib from extract_studies.py.
 
-  1. checks: every data.csv column filled, IDs and DOIs new, a BibTeX entry per ID;
+  1. checks: every data.csv column filled, DOIs new, a BibTeX entry per ID;
      unusual values (new vocabulary, wrong format) only give warnings
-  2. appends the rows to datasets/data.csv (helper columns like doi/flags are dropped)
-  3. appends their BibTeX entries to datasets/bibtexs.bib
-  4. writes a short report (default merge_report.md) of what changed and what to check
+  2. renumbers the studies after the last ID in data.csv (the IDs from step 2 are
+     provisional: another batch may have been merged since), BibTeX keys included
+  3. appends the rows to datasets/data.csv (helper columns like doi/flags are dropped)
+  4. appends their BibTeX entries to datasets/bibtexs.bib
+  5. writes a short report (default merge_report.md) of what changed and what to check
 
 Nothing is written if a check fails. Everything derived from these two files (similarity
 matrices, abstract embeddings, co-author and citation matrix) is recomputed afterwards by
@@ -67,9 +69,6 @@ def check(new, data, bib, corpus):
 
     if new['ID'].duplicated().any():
         errors.append(f'IDs twice in the input: {sorted(set(new.loc[new.ID.duplicated(), "ID"]))}')
-    taken = sorted(set(new['ID']) & set(data['ID'].astype(int)))
-    if taken:
-        errors.append(f'IDs already in {DATA_PATH}: {taken} (renumber them in the input and in proposed.bib)')
     known = {doi: sid for sid, (doi, _) in corpus.items() if doi}
     for _, row in new.iterrows():
         sid = row['ID']
@@ -92,6 +91,17 @@ def check(new, data, bib, corpus):
     return warnings
 
 
+def renumbering(provisional, existing):
+    """{provisional ID: final ID}, numbered on from the highest ID in data.csv."""
+    start = int(pd.to_numeric(existing).max()) + 1
+    return {old: start + i for i, old in enumerate(sorted(provisional))}
+
+
+def rekey(entry, sid):
+    """The BibTeX entry with its key prefix '<ID>_' set to sid."""
+    return re.sub(r'^(@\w+\s*\{\s*)\d+_', rf'\g<1>{sid}_', entry, count=1)
+
+
 def merge(categorised_path, bib_path, report_path):
     data = pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False)
     new = pd.read_csv(categorised_path, dtype=str, keep_default_na=False)
@@ -101,6 +111,9 @@ def merge(categorised_path, bib_path, report_path):
         corpus_bib = f.read()
     corpus = {int(sid): value for sid, value in search.load_corpus(BIBTEX_PATH).items()}
     warnings = check(new, data, bib, corpus)
+    final = renumbering(new['ID'], data['ID'])
+    bib = {final[sid]: rekey(bib[sid], final[sid]) for sid in final}
+    new['ID'] = new['ID'].map(final)
     new_ids = sorted(new['ID'])
 
     merged = pd.concat([data, new[data.columns].astype(str)], ignore_index=True)
@@ -115,6 +128,9 @@ def merge(categorised_path, bib_path, report_path):
     title = new.set_index('ID')['Title']
     lines = [f'# {len(new_ids)} new studies', '']
     lines += [f'- [{sid}] {title[sid]}' for sid in new_ids]
+    moved = [f'{old} → {sid}' for old, sid in final.items() if old != sid]
+    if moved:
+        lines += ['', f'Renumbered after the last study in {DATA_PATH}: {", ".join(moved)}']
     lines += ['', '## Please check', '']
     lines += [f'- {w}' for w in warnings] or ['- nothing']
     with open(report_path, 'w', encoding='utf-8') as f:
@@ -133,7 +149,10 @@ def selfcheck():
     row = data.iloc[[0]].copy()
     row['ID'], row['doi'] = '999', '10.1145/row'
     assert check(row.copy(), data, {999: ''}, corpus) == []  # a real corpus row raises no warning
-    for change, message in [({'ID': data['ID'].iloc[1]}, 'already in'), ({'doi': '10.1145/a'}, 'already study'),
+    last = int(data['ID'].astype(int).max())
+    assert renumbering(pd.Series([last + 2, 5]), data['ID']) == {5: last + 1, last + 2: last + 2}
+    assert rekey('@article{142_lee_2025,\n  title = {142_x}\n}', 150) == '@article{150_lee_2025,\n  title = {142_x}\n}'
+    for change, message in [({'doi': '10.1145/a'}, 'already study'),
                             ({'Gesture': ''}, 'empty columns')]:
         bad = row.copy().assign(**change)
         try:
