@@ -53,7 +53,7 @@ jobs:
           IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}
           SPRINGER_API_KEY: ${{ secrets.SPRINGER_API_KEY }}
 
-      # LLM_MODEL (the screening model) is deliberately not passed: it brings its own prompt
+      # Only the categorisation models: LLM_MODEL_SCREENING and EarBot's LLM_MODEL bring their own prompts
       - name: Categorise with the LLM
         if: steps.ticked.outputs.found == 'true'
         run: python git_actions_scripts/categorise_proposed.py proposed.csv --out categorised.csv

@@ -44,7 +44,7 @@ jobs:
           IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}
           SPRINGER_API_KEY: ${{ secrets.SPRINGER_API_KEY }}
 
-      # LLM_MODEL is a KI-Toolbox model with its own system prompt, hence --no-system-prompt
+      # LLM_MODEL_SCREENING is a KI-Toolbox model with its own system prompt, hence --no-system-prompt
       - name: Screen with the LLM
         run: |
           if [ "$(wc -l < candidates.csv)" -le 1 ]; then echo "No new candidates"; exit 0; fi
@@ -52,7 +52,7 @@ jobs:
         env:
           LLM_API_URL: ${{ secrets.LLM_API_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_MODEL_SCREENING: ${{ vars.LLM_MODEL_SCREENING }}
 
       - name: Open the review issue
         run: |

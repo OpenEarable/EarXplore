@@ -23,7 +23,7 @@ Usage:
   # look at the prompt for the first candidate without calling the LLM
   python git_actions_scripts/screen_candidates.py candidates.csv --show-prompt
 
-  # LLM_MODEL is a KI-Toolbox model with its own system prompt: add --no-system-prompt
+  # LLM_MODEL_SCREENING is a KI-Toolbox model with its own system prompt: add --no-system-prompt
   # to any of the commands above (the examples are still sent in the user message)
 
   python git_actions_scripts/screen_candidates.py --selfcheck
@@ -31,9 +31,11 @@ Usage:
 LLM via an OpenAI-compatible chat completions endpoint (.env or environment):
   LLM_API_URL   full URL; KIT KI-Toolbox: https://ki-toolbox.scc.kit.edu/api/v1/chat/completions
                 (Gemini: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions)
-  LLM_API_KEY   KI-Toolbox: Settings > Account > API key (KIT network or VPN required)
-  LLM_MODEL     KI-Toolbox alias, e.g. alias.medium-local (local models are not budgeted);
+  LLM_API_KEY   KI-Toolbox: Settings > Account > API key (works outside the KIT network too)
+  LLM_MODEL_SCREENING
+                KI-Toolbox alias, e.g. alias.medium-local (local models are not budgeted);
                 never standard-local / standard-external, they inject their own system prompt
+                (plain LLM_MODEL is EarBot's model on the web server, see app.py)
 """
 import argparse
 import json
@@ -216,14 +218,14 @@ def ask_llm(system, user, max_tokens=1000, model=None):
     """One chat completion against an OpenAI-compatible endpoint.
 
     system=None sends no system message, for a KI-Toolbox model that brings its own.
-    model overrides LLM_MODEL (categorise_proposed.py uses one model per panel).
+    model overrides LLM_MODEL_SCREENING (categorise_proposed.py uses one model per panel).
     """
     messages = ([{'role': 'system', 'content': system}] if system else []) + [{'role': 'user', 'content': user}]
     for _ in range(4):
         r = requests.post(
             os.environ['LLM_API_URL'],
             headers={'Authorization': f'Bearer {os.environ["LLM_API_KEY"]}'},
-            json={'model': model or os.environ['LLM_MODEL'], 'temperature': 0,
+            json={'model': model or os.environ['LLM_MODEL_SCREENING'], 'temperature': 0,
                   # generous: "thinking" models spend tokens before answering
                   'max_tokens': max_tokens,
                   'messages': messages},
@@ -355,7 +357,7 @@ if __name__ == '__main__':
     parser.add_argument('--make-negatives', metavar='RAW_CSV', help='build the not-included example pool')
     parser.add_argument('--show-prompt', action='store_true', help='print the first prompt, no LLM call')
     parser.add_argument('--no-system-prompt', action='store_true',
-                        help='send no system prompt: LLM_MODEL is a KI-Toolbox model with its own')
+                        help='send no system prompt: LLM_MODEL_SCREENING is a KI-Toolbox model with its own')
     parser.add_argument('--selfcheck', action='store_true')
     args = parser.parse_args()
 
@@ -376,7 +378,7 @@ if __name__ == '__main__':
             print(part or '(no system prompt: the KI-Toolbox model uses its own)', end='\n\n' + '=' * 80 + '\n\n')
         raise SystemExit
 
-    missing = [v for v in ('LLM_API_URL', 'LLM_API_KEY', 'LLM_MODEL') if not os.getenv(v)]
+    missing = [v for v in ('LLM_API_URL', 'LLM_API_KEY', 'LLM_MODEL_SCREENING') if not os.getenv(v)]
     if missing:
         sys.exit(f'set {", ".join(missing)} in .env first (see the docstring at the top)')
 

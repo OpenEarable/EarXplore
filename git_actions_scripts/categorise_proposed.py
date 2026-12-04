@@ -16,7 +16,7 @@ Models, per panel (.env or environment):
   LLM_MODEL_CATEGORISATION
                      plain model (e.g. alias.medium-local) for panels without their own, with
                      the script's own system prompt (generated from data.csv / explanations.csv).
-                     Falls back to LLM_MODEL, which must then not carry a system prompt itself.
+                     No fallback to LLM_MODEL_SCREENING or LLM_MODEL (EarBot): both bring their own prompt.
   LLM_API_URL, LLM_API_KEY as for screen_candidates.py.
 
 Usage:
@@ -211,9 +211,8 @@ def panel_model(panel):
 
 
 def fallback_model():
-    """Plain model for panels without their own. LLM_MODEL may be the screening's toolbox
-    model with its own system prompt, so LLM_MODEL_CATEGORISATION comes first."""
-    return os.getenv('LLM_MODEL_CATEGORISATION') or os.getenv('LLM_MODEL', '')
+    """Plain model for panels without their own."""
+    return os.getenv('LLM_MODEL_CATEGORISATION', '')
 
 
 # --- vocabulary and prompt ------------------------------------------------------
