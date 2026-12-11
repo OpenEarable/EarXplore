@@ -17,6 +17,7 @@ Paper: [arXiv:2507.20656](https://arxiv.org/abs/2507.20656)
 4. [Configuration via YAML](#configuration-via-yaml)
 5. [Dataset and File Conventions](#dataset-and-file-conventions)
 6. [Recomputing Similarity and Connection Matrices](#recomputing-similarity-and-connection-matrices)
+   - [Adding new studies automatically](AUTOMATED_UPDATES.md)
 7. [Views and Main Features](#views-and-main-features)
 8. [Usage Walkthrough](#usage-walkthrough)
 9. [Contributing](#contributing)
@@ -247,10 +248,13 @@ This script updates:
 
 Workflow: `.github/workflows/update-matrices.yml`
 
-- Triggers when a PR into `main` is closed and merged.
+- Triggers when a PR into `master` is closed and merged, or by hand (*Run workflow*).
 - Runs `git_actions_scripts/update_similarity_matrices_and_author_connections.py`.
 - Requires repository secret `GEMINI_API_KEY`.
 - Commits generated changes back to the repository.
+
+New studies are found, screened, categorised and merged by three more workflows; it is the last
+step of that pipeline. **How to use it: [AUTOMATED_UPDATES.md](AUTOMATED_UPDATES.md).**
 
 ---
 
