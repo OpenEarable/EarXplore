@@ -12,6 +12,7 @@ that are already known.
 
 Usage:
   python git_actions_scripts/search_candidates.py --since 2026-04-10 --out candidates.csv
+  python git_actions_scripts/search_candidates.py --since 2026-01-01 --until 2026-03-31 --out candidates.csv
   python git_actions_scripts/search_candidates.py --input raw.csv --out candidates.csv   # filter only
   python git_actions_scripts/search_candidates.py ... --rejected rejected.csv           # inspect drops
   python git_actions_scripts/search_candidates.py ... --update-seen                     # remember results
@@ -419,12 +420,17 @@ def selfcheck():
     print('self-check ok')
 
 
+def iso_date(text):
+    """argparse type: YYYY-MM-DD, checked, so a typo fails before any API call."""
+    return str(dt.date.fromisoformat(text.strip()))
+
+
 if __name__ == '__main__':
     today = dt.date.today()
     parser = argparse.ArgumentParser()
     # 30 days overlap by default: databases index late, duplicates are removed later
-    parser.add_argument('--since', default=str(today - dt.timedelta(days=30)))
-    parser.add_argument('--until', default=str(today))
+    parser.add_argument('--since', type=iso_date, default=str(today - dt.timedelta(days=30)))
+    parser.add_argument('--until', type=iso_date, default=str(today), help='last publication date (default today)')
     # e.g. a backfill without Springer, whose free full-text search returns ~14,000 hits for 2022-2026
     parser.add_argument('--sources', default=','.join(SOURCES), help=f'comma-separated subset of {list(SOURCES)}')
     parser.add_argument('--out', default='candidates.csv')
@@ -439,6 +445,8 @@ if __name__ == '__main__':
     if args.selfcheck:
         selfcheck()
         raise SystemExit
+    if args.since > args.until:
+        parser.error(f'--since {args.since} is after --until {args.until}')
 
     if args.input:
         raw = pd.read_csv(args.input, dtype=str, keep_default_na=False).reindex(columns=COLUMNS, fill_value='')
@@ -446,6 +454,10 @@ if __name__ == '__main__':
         raw = search_all(args.since, args.until, args.sources.split(','))
         if args.raw:
             raw.to_csv(args.raw, index=False)
+    if raw.empty:  # the row-wise filters cannot run on no rows; header only, so the workflow skips screening
+        pd.DataFrame(columns=[*COLUMNS, 'similar_to']).to_csv(args.out, index=False)
+        print(f'0 papers found, written to {args.out}', file=sys.stderr)
+        raise SystemExit
 
     result = apply_dedupe(apply_filter(raw), load_corpus(), load_seen(args.seen))
     kept = result[result.excluded == '']

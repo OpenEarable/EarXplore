@@ -11,6 +11,9 @@ on:
       since:
         description: 'Search from this date (YYYY-MM-DD). Empty = 30 days ago; papers already shown are skipped.'
         required: false
+      until:
+        description: 'Search up to this date (YYYY-MM-DD). Empty = today.'
+        required: false
 
 permissions:
   contents: write  # commit datasets/candidates/seen.csv
@@ -37,9 +40,10 @@ jobs:
 
       # A source whose key is not set is skipped; a failing source does not stop the others
       - name: Search ACM (via OpenAlex), IEEE Xplore and Springer
-        run: python git_actions_scripts/search_candidates.py ${SINCE:+--since "$SINCE"} --out candidates.csv
+        run: python git_actions_scripts/search_candidates.py ${SINCE:+--since "$SINCE"} ${UNTIL:+--until "$UNTIL"} --out candidates.csv
         env:
           SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
           OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
           IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}
           SPRINGER_API_KEY: ${{ secrets.SPRINGER_API_KEY }}
@@ -59,9 +63,13 @@ jobs:
           if [ ! -f screened.csv ]; then exit 0; fi
           python git_actions_scripts/candidate_issue.py screened.csv --out issue.md
           gh label create candidates --color 1d76db --description "Weekly candidate list" --force
-          gh issue create --title "New candidates $(date +%F)" --body-file issue.md --label candidates
+          title="New candidates $(date +%F)"
+          if [ -n "$SINCE$UNTIL" ]; then title="New candidates ${SINCE:-30 days back} to ${UNTIL:-$(date +%F)}"; fi
+          gh issue create --title "$title" --body-file issue.md --label candidates
         env:
           GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
 
       # Only after the issue exists, so a failed run shows the same papers again next time
       - name: Remember the papers shown
