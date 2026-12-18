@@ -16,20 +16,20 @@ Models, per panel (.env or environment):
   LLM_MODEL_CATEGORISATION
                      plain model (e.g. alias.medium-local) for panels without their own, with
                      the script's own system prompt (generated from data.csv / explanations.csv).
-                     Falls back to LLM_MODEL, which must then not carry a system prompt itself.
+                     No fallback to LLM_MODEL_SCREENING or LLM_MODEL (EarBot): both bring their own prompt.
   LLM_API_URL, LLM_API_KEY as for screen_candidates.py.
 
 Usage:
-  python git_actions_scripts/categorise_studies.py proposed.csv --out categorised.csv
+  python git_actions_scripts/categorise_proposed.py proposed.csv --out categorised.csv
       -> categorised.csv (proposed rows + category columns) and categorised_review.csv
          (one line per study and column: value, evidence, flag)
-  python git_actions_scripts/categorise_studies.py --evaluate 14 --out eval.csv [--panels Interaction,Study]
+  python git_actions_scripts/categorise_proposed.py --evaluate 14 --out eval.csv [--panels Interaction,Study]
       -> categorise corpus studies whose text is in --work-dir and compare with data.csv
-  python git_actions_scripts/categorise_studies.py proposed.csv --show-prompt
-  python git_actions_scripts/categorise_studies.py --export-prompts toolbox_prompts
+  python git_actions_scripts/categorise_proposed.py proposed.csv --show-prompt
+  python git_actions_scripts/categorise_proposed.py --export-prompts toolbox_prompts
       -> one system prompt per panel to paste into the KI-Toolbox models (re-export
          after data.csv changed: the allowed values come from it)
-  python git_actions_scripts/categorise_studies.py --selfcheck
+  python git_actions_scripts/categorise_proposed.py --selfcheck
 """
 import argparse
 import json
@@ -37,6 +37,7 @@ import os
 import re
 import sys
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import requests
@@ -46,12 +47,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import extract_studies as extract  # noqa: E402  (text file names)
 import screen_candidates as screen  # noqa: E402  (LLM call, similar-study finder)
-import evaluate_extraction  # noqa: E402  (scores against data.csv)
 
 load_dotenv()
 
-DATA_PATH = 'datasets/data.csv'
-EXPLANATIONS_PATH = 'datasets/explanations.csv'
+# absolute, so the website (app.py, any working directory) can use this module too
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_PATH = os.path.join(ROOT, 'datasets', 'data.csv')
+EXPLANATIONS_PATH = os.path.join(ROOT, 'datasets', 'explanations.csv')
 MAX_TEXT = 60000        # characters of full text per call (~15k tokens)
 N_EXAMPLES = 2
 
@@ -212,9 +214,8 @@ def panel_model(panel):
 
 
 def fallback_model():
-    """Plain model for panels without their own. LLM_MODEL may be the screening's toolbox
-    model with its own system prompt, so LLM_MODEL_CATEGORISATION comes first."""
-    return os.getenv('LLM_MODEL_CATEGORISATION') or os.getenv('LLM_MODEL', '')
+    """Plain model for panels without their own."""
+    return os.getenv('LLM_MODEL_CATEGORISATION', '')
 
 
 # --- vocabulary and prompt ------------------------------------------------------
@@ -371,33 +372,47 @@ def similar_studies(finder, study):
     return examples.assign(Location=examples['location']).head(N_EXAMPLES)
 
 
+def categorise_study(study, text, context, llm=screen.ask_llm, panels=tuple(PANELS), workers=1):
+    """One study (ID, Title, Abstract, ...) and its full text -> (row with category columns, review lines).
+
+    workers > 1 asks the panels in parallel (the website's PDF prefill, where someone waits)."""
+    vocab, explanations, finder = context
+    examples = similar_studies(finder, study)
+
+    def ask(panel):
+        model = panel_model(panel)
+        system = None if model else system_prompt(panel, vocab, explanations)
+        try:
+            return llm(system, user_prompt(panel, study, text, examples), 3000, model or fallback_model() or None)
+        except requests.RequestException as e:
+            print(f'  {panel}: LLM call failed: {e}', file=sys.stderr)
+            return ''
+
+    with ThreadPoolExecutor(workers) as pool:
+        answers = list(pool.map(ask, panels))
+    row, lines = dict(study), []
+    for panel, answer in zip(panels, answers):
+        for column, (value, evidence, flags) in parse_answer(panel, answer, text, vocab).items():
+            if not text:
+                flags = ['no full text, only title and abstract'] + flags
+            row[column] = value
+            lines.append({'ID': study['ID'], 'Title': study['Title'], 'panel': panel, 'column': column,
+                          'field': short(column), 'value': value, 'evidence': evidence, 'flag': flags})
+    extra = consistency_flags(row)
+    for line in lines:
+        if line['column'] in extra:
+            line['flag'].append(extra[line['column']])
+        line['flag'] = '; '.join(line['flag'])
+    return row, lines
+
+
 def categorise(studies, work_dir, data, llm=screen.ask_llm, panels=tuple(PANELS)):
     """Returns (rows with category columns, review lines)."""
-    vocab, explanations, finder = make_context(data)
+    context = make_context(data)
     rows, review = [], []
     for i, (_, study) in enumerate(studies.iterrows(), 1):
-        text = read_text(study['doi'], work_dir)
-        examples = similar_studies(finder, study)
-        row, lines = study.to_dict(), []
-        for panel in panels:
-            model = panel_model(panel)
-            system = None if model else system_prompt(panel, vocab, explanations)
-            try:
-                answer = llm(system, user_prompt(panel, study, text, examples), 3000, model or fallback_model() or None)
-            except requests.RequestException as e:
-                answer = ''
-                print(f'  {panel}: LLM call failed: {e}', file=sys.stderr)
-            for column, (value, evidence, flags) in parse_answer(panel, answer, text, vocab).items():
-                if not text:
-                    flags = ['no full text, only title and abstract'] + flags
-                row[column] = value
-                lines.append({'ID': study['ID'], 'Title': study['Title'], 'panel': panel, 'column': column,
-                              'field': short(column), 'value': value, 'evidence': evidence, 'flag': flags})
-        extra = consistency_flags(row)
+        row, lines = categorise_study(study, read_text(study['doi'], work_dir), context, llm, panels)
         for line in lines:
-            if line['column'] in extra:
-                line['flag'].append(extra[line['column']])
-            line['flag'] = '; '.join(line.pop('flag'))
             line.pop('column')
         review += lines
         rows.append(row)
@@ -409,7 +424,8 @@ def categorise(studies, work_dir, data, llm=screen.ask_llm, panels=tuple(PANELS)
 
 def evaluate(n, work_dir, out, panels):
     """Categorise n corpus studies that have a full text and compare with data.csv."""
-    data = pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False)
+    import evaluate_extraction  # local tool in the repo root, only needed here (not in the workflows)
+    data = screen.search.load_studies(DATA_PATH)
     dois = {sid: doi for sid, (doi, _) in screen.search.load_corpus().items()}
     data = data.assign(doi=data.ID.map(dois).fillna(''))
     with_text = data[data.doi.map(lambda d: bool(d) and bool(read_text(d, work_dir)))]
@@ -427,7 +443,7 @@ def evaluate(n, work_dir, out, panels):
 # --- self-check ---------------------------------------------------------------
 
 def selfcheck():
-    data = pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False)
+    data = screen.search.load_studies(DATA_PATH)
     vocab, explanations, finder = make_context(data)
     assert 'Mouth' in vocab['Location'] and 'Nan' not in vocab['Study_PANEL_Evaluation of Device-Related Conditions']
     for panel in PANELS:  # every panel has notes and a valid prompt
@@ -521,7 +537,7 @@ if __name__ == '__main__':
         parser.error(f'unknown panels {sorted(unknown)}, choose from {list(PANELS)}')
     if args.export_prompts:
         # value lists come from data.csv: re-export after new studies were added
-        vocab, explanations, _ = make_context(pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False))
+        vocab, explanations, _ = make_context(screen.search.load_studies(DATA_PATH))
         os.makedirs(args.export_prompts, exist_ok=True)
         for panel in panels:
             path = os.path.join(args.export_prompts, f'{panel.lower()}.txt')
@@ -543,7 +559,7 @@ if __name__ == '__main__':
         parser.error('give proposed.csv, or use --evaluate')
 
     proposed = pd.read_csv(args.proposed, dtype=str, keep_default_na=False)
-    data = pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False)
+    data = screen.search.load_studies(DATA_PATH)
     if args.show_prompt:
         vocab, explanations, finder = make_context(data)
         study = proposed.iloc[0]

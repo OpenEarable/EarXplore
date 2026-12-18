@@ -108,6 +108,8 @@ Settings go into a `.env` file in the repository root (never commit it). Only `S
 | `SECRET_KEY` | Any long random string. Keeps forms valid across restarts and worker processes. |
 | `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USE_TLS`, `MAIL_DEFAULT_SENDER`, `RECIPIENTS` | The *Add Study* and *Report Mistake* forms, which are e-mailed to `RECIPIENTS` (several addresses separated by commas). Add `MAIL_USERNAME` and `MAIL_PASSWORD` if the server needs a login. |
 | `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL` | EarBot. Any OpenAI-compatible chat-completions endpoint. The app sends no system prompt, so EarBot's instructions have to be set up at the provider. |
+| `LLM_MODEL_CATEGORISATION` | *Fill in from your PDF* on the *Add Study* page, with `LLM_API_URL` and `LLM_API_KEY`. A plain model without its own prompt (e.g. `alias.medium-local` at the KIT KI-Toolbox); not EarBot's `LLM_MODEL`. Instead, one model with its own prompt per panel can be set as `LLM_MODEL_INTERACTION`, `_PERFORMANCE`, `_SENSING`, `_STUDY`, `_DEVICE` and `_MOTIVATIONS`. |
+| `OPENALEX_API_KEY`, `SPRINGER_API_KEY`, `IEEE_API_KEY` | Optional for *Fill in from your PDF*: higher OpenAlex rate limits, and abstracts and author keywords of Springer and IEEE papers. |
 | `GEMINI_API_KEY` | Recomputing the Abstract Similarity (text embeddings). |
 | `BEHIND_PROXY` | `true` behind a reverse proxy (see below). |
 | `FLASK_DEBUG` | `true` for Flask's debug mode with `python app.py`. Never on a public server. |
@@ -130,6 +132,7 @@ Settings go into a `.env` file in the repository root (never commit it). Only `S
   gzip_types text/css application/javascript;
   ```
 
+- *Fill in from your PDF* answers after 10 to 30 seconds (5 analyses per day and IP address), so the WSGI server and the proxy must allow requests of at least 60 seconds, e.g. `gunicorn --timeout 120` and `proxy_read_timeout 120s;`. The PDF is only held in memory and its text is sent to the LLM endpoint.
 - Changes to the data and configuration show on the next page load; changes to the code need a restart.
 - Optional: a 1200×630 PNG at `static/images/og-image.png` becomes the preview image when the site is shared.
 
@@ -152,14 +155,14 @@ When editing the data:
 
 ### Similarity and connection data
 
-The Similarity and Timeline Views read precomputed matrices from `datasets/`. When a pull request into `master` is merged, a GitHub Action recomputes the Database and Abstract Similarity and the shared-author matrix and commits them. It needs the repository secret `GEMINI_API_KEY`. To do the same locally:
+The Similarity and Timeline Views read precomputed matrices from `datasets/`. When a pull request into `master` is merged, a GitHub Action recomputes the Database and Abstract Similarity, the shared-author matrix and the citation matrix and commits them. It needs the repository secret `GEMINI_API_KEY` (only when a study has no abstract embedding yet); `OPENALEX_API_KEY` is optional. The Action can also be started by hand under *Actions → Update Similarity Matrices → Run workflow*. To do the same locally:
 
 ```bash
 python bibtex_metadata.py
 python git_actions_scripts/update_similarity_matrices_and_author_connections.py
 ```
 
-Citations are not updated automatically. The citation matrix comes from `computation_notebooks/grobid_citations_metadata.ipynb`, which needs the study PDFs and a [GROBID](https://grobid.readthedocs.io/) server. The other notebooks in that folder made the initial computations and contain the analyses in the paper.
+The citation matrix is rebuilt on every run from the reference lists in [OpenAlex](https://openalex.org/) (`referenced_works`): row ID cites column ID. No PDFs, GROBID or manual matching are needed. Studies without a DOI in their BibTeX entry, or without a reference list in OpenAlex, get no outgoing links; the run lists them. A citation of another version of a study (e.g. the journal extension of a conference paper) is not counted. The former GROBID-based computation is kept in `computation_notebooks/grobid_citations_metadata.ipynb`. The other notebooks in that folder made the initial computations and contain the analyses in the paper.
 
 ### Reusing EarXplore for another field
 
