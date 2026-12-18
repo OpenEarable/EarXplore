@@ -1,5 +1,5 @@
 # Step 2: once the supervisor adds the label "accepted" to a candidate issue, the ticked
-# papers get their metadata, full text (open-access PDFs and PDFs attached to the issue) and categories, and a
+# papers get their metadata, full text (open-access PDFs and the private PDF repository) and categories, and a
 # pull request with datasets/candidates/accepted/ is opened for the review.
 name: Categorise Accepted Candidates
 
@@ -45,12 +45,21 @@ jobs:
           gh issue comment "$ISSUE" --body "No paper is ticked in this issue. Tick the papers to include, then add the label \`accepted\` again."
           gh issue edit "$ISSUE" --remove-label accepted
 
-      # PDFs dragged into the issue's comments (ACM blocks the bot) count as own copies
+      # ACM blocks the bot, so PDFs come from a private repository (vars.PDF_REPO, read with
+      # secrets.PDF_REPO_TOKEN). Without them, or if the checkout fails, the run goes on without.
+      - name: Get the PDFs from the private PDF repository
+        if: steps.ticked.outputs.found == 'true' && vars.PDF_REPO != ''
+        continue-on-error: true
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.PDF_REPO }}
+          token: ${{ secrets.PDF_REPO_TOKEN }}
+          path: pdf_inbox
+          persist-credentials: false
+
       - name: Extract metadata and full texts
         if: steps.ticked.outputs.found == 'true'
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate --jq '.[] | @json' > comments.jsonl
-          python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv --issue-comments comments.jsonl
+        run: python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv --pdf-inbox pdf_inbox
         env:
           OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
           IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}

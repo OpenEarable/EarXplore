@@ -37,6 +37,7 @@ All under the repository's **Settings**.
    | `SPRINGER_API_KEY` | search, extraction | without it Springer is skipped |
    | `IEEE_API_KEY` | search, extraction | without it IEEE is skipped; the key must be activated by IEEE |
    | `OPENALEX_API_KEY` | search, extraction, matrices | optional, higher rate limits |
+   | `PDF_REPO_TOKEN` | extraction | optional, reads the private PDF repository ([setup](#papers-without-an-open-access-pdf)) |
 
 3. **Secrets and variables → Actions → Variables:**
 
@@ -45,6 +46,7 @@ All under the repository's **Settings**.
    | `LLM_MODEL_SCREENING` | KI-Toolbox model with the screening prompt built in (e.g. `screenbot`) |
    | `LLM_MODEL_INTERACTION`, `_PERFORMANCE`, `_SENSING`, `_STUDY`, `_DEVICE`, `_MOTIVATIONS` | optional: a KI-Toolbox model per panel with its own prompt |
    | `LLM_MODEL_CATEGORISATION` | plain model (e.g. `alias.medium-local`) for every panel without its own model |
+   | `PDF_REPO` | optional: the private PDF repository, e.g. `OpenEarable/earXplore-pdfs` |
 
    Either set `LLM_MODEL_CATEGORISATION` or a model for every panel. Do **not** reuse EarBot's
    model: `LLM_MODEL` is only for the chatbot on the web server.
@@ -66,7 +68,7 @@ Papers shown once are remembered (`datasets/candidates/seen.csv`) and not shown 
 ### 2. Tick the papers to include, then add the label `accepted`
 
 Tick whatever should go in, regardless of the LLM's decision. Unticked papers are simply ignored.
-For ticked ACM papers, drag their PDFs into a comment first (see
+For ticked ACM papers, upload their PDFs to the private PDF repository first (see
 [Papers without an open-access PDF](#papers-without-an-open-access-pdf)).
 Adding `accepted` starts step 2; after it finishes, the issue gets a comment with the PR link.
 Larger batches take a while (the job limit is 3 hours).
@@ -135,23 +137,33 @@ Only published versions and accepted manuscripts are read, never preprints. ACM 
 read (CC-BY), but `dl.acm.org` answers scripts with a bot check (HTTP 403), so the workflow cannot
 download them. Without a PDF a paper is categorised from title and abstract only.
 
-**Attach the PDF to the candidate issue.** Open the paper's DOI link, download the PDF and drag it
-into a comment on the issue, before adding `accepted`. Several PDFs may go into one comment.
+**Upload the PDF to the private PDF repository.** Open the paper's DOI link, download the PDF and
+upload it to the private repository (*Add file → Upload files*), before adding `accepted`.
+The workflow reads every PDF there; nothing of it is published.
 
-- The PDF is matched by the DOI printed on its first pages (ACM, IEEE and Springer print it).
-  If it has none, write the DOI in the same comment, with only that one PDF.
-- Only comments of people with write access to the repository count.
-- A later comment replaces an earlier PDF for the same paper.
-- Issue attachments are public in a public repository, so attach only PDFs that may be shared
-  (CC-BY, ACM Open). For others, use the local run below.
-- PDFs added after the run: attach them, then remove and add `accepted` again. This reruns the
+- Any file name and folder. The PDF is matched by the DOI printed on its first pages (ACM, IEEE
+  and Springer print it). If it has none, name the file `<DOI with / replaced by _>.pdf`.
+- PDFs may stay in the repository; they are only used for ticked papers.
+- PDFs added after the run: upload them, then remove and add `accepted` again. This reruns the
   batch and replaces the PR branch, so do it before correcting values in the PR.
+- Do not attach PDFs to the candidate issue: issue attachments of a public repository are public.
+
+One-time setup of the PDF repository:
+
+1. Create a **private** repository, e.g. `OpenEarable/earXplore-pdfs`, and add everyone who
+   uploads PDFs to it.
+2. Create a fine-grained personal access token: *Repository access:* only that repository,
+   *Permissions → Contents:* read-only. (It expires; renew it when the log says the checkout failed.)
+3. In EarXplore's *Settings → Secrets and variables → Actions*: secret `PDF_REPO_TOKEN` = the
+   token, variable `PDF_REPO` = `OpenEarable/earXplore-pdfs`.
+
+Without `PDF_REPO`, or if the checkout fails, step 2 runs as before without these PDFs.
 
 **Or run step 2 locally** (PDFs and extracted texts are never committed):
 
 ```bash
-# DOIs one per line in dois.txt; PDFs saved as pdfs/<DOI with / replaced by _>.pdf
-python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv
+# DOIs one per line in dois.txt; PDFs with any name in ~/papers (or as pdfs/<DOI with / as _>.pdf)
+python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv --pdf-inbox ~/papers
 python git_actions_scripts/categorise_proposed.py proposed.csv --out categorised.csv
 ```
 
@@ -181,6 +193,6 @@ python git_actions_scripts/update_similarity_matrices_and_author_connections.py
 - **Co-authors** are read from `bibtexs.bib`.
 - **Vocabulary:** the LLM may only use values that already exist in `data.csv` (plus flagged new
   ones), so typos in `data.csv` spread. Fix them there.
-- **Copyright:** PDFs and full texts never enter the repository (PDFs attached to an issue are
-  GitHub attachments, not files in the repository). The review download contains
+- **Copyright:** PDFs and full texts never enter this repository; uploaded PDFs stay in the
+  private PDF repository. The review download contains
   short quotes from the papers and is deleted after 30 days.

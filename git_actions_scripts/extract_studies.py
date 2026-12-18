@@ -7,12 +7,13 @@ This part (2.1 + 2.2) needs no LLM:
   2.2 full text the PDF from your own folder (--pdf-dir, checked first) or an
                 open-access copy listed by OpenAlex, only published versions or
                 accepted manuscripts, never preprints (arXiv, submittedVersion);
-                text via pypdf, reference list cut off. In the workflow, PDFs
-                attached to the candidate issue count as your own (--issue-comments).
+                text via pypdf, reference list cut off. PDFs in --pdf-inbox (any
+                file name, matched by DOI; in the workflow the private PDF
+                repository) count as your own.
 
 Usage:
   python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv
-  python git_actions_scripts/extract_studies.py dois.txt --issue-comments comments.jsonl
+  python git_actions_scripts/extract_studies.py dois.txt --pdf-inbox ~/papers
   python git_actions_scripts/extract_studies.py --selfcheck
 
 dois.txt: one DOI per line (lines starting with # are ignored).
@@ -23,12 +24,13 @@ extraction_work/ are in .gitignore.
 """
 import argparse
 import html
-import io
-import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import unicodedata
+from pathlib import Path
 
 import pandas as pd
 import requests
@@ -261,50 +263,33 @@ def get_pdf(doi, openalex, pdf_dir, work_dir):
     return '', f'no open-access PDF downloadable, save it as {own}'
 
 
-# ACM's site answers scripts with a bot check, so for those papers a person drags the PDF
-# into a comment of the candidate issue. Only people with write access count: a stranger's
-# PDF must not feed the categorisation.
-TRUSTED = {'OWNER', 'MEMBER', 'COLLABORATOR'}
-ATTACHMENT = re.compile(r'https://github\.com/(?:user-attachments/files|[\w.-]+/[\w.-]+/files)/\d+/[^\s)\]"<>]+')
-MAX_PDF = 50 * 1024 * 1024
+# ACM's site answers scripts with a bot check, so for those papers a person drops the PDF
+# into a private folder (in the workflow: the private PDF repository, PDF_REPO), any file name.
 
-
-def doi_in_pdf(content, dois):
-    """The ticked DOI printed on the first two pages (line breaks inside the DOI removed)."""
-    pages = PdfReader(io.BytesIO(content)).pages[:2]
+def doi_in_pdf(path, dois):
+    """The DOI printed on the first two pages (line breaks inside the DOI removed)."""
+    pages = PdfReader(path).pages[:2]
     text = re.sub(r'\s+', '', ''.join(page.extract_text() or '' for page in pages)).lower()
     return next((doi for doi in sorted(dois, key=len, reverse=True) if doi in text), '')
 
 
-def issue_pdfs(comments, dois, pdf_dir):
-    """PDFs attached to the candidate issue -> pdf_dir/<DOI>.pdf, used by get_pdf as an own copy.
-    Matched by the DOI in the PDF, else by the one ticked DOI written in the same comment;
-    a later comment replaces an earlier PDF. Returns {DOI: URL}."""
-    # ponytail: works for public repos; attachments of a private repo need a browser login
-    saved = {}
-    for comment in comments:
-        if comment.get('author_association') not in TRUSTED:
+def inbox_pdfs(inbox, dois, pdf_dir):
+    """PDFs anywhere below inbox -> pdf_dir/<DOI>.pdf, used by get_pdf as own copies.
+    Matched by the file name (<DOI with / as _>.pdf) or the DOI printed in the PDF. Returns {DOI: file}."""
+    # ponytail: reads every PDF in the inbox on each run; sort into folders if it ever gets slow
+    by_name = {slug(doi): doi for doi in dois}
+    found = {}
+    for path in sorted(p for p in Path(inbox).rglob('*') if p.suffix.lower() == '.pdf'):
+        try:
+            doi = by_name.get(path.stem.lower()) or doi_in_pdf(path, dois)
+        except Exception as e:  # a broken PDF in the inbox must not stop the batch
+            print(f'{path}: unreadable PDF ({e}), skipped', file=sys.stderr)
             continue
-        body = comment.get('body') or ''
-        named = [doi for doi in dois if doi in body.lower()]
-        for url in dict.fromkeys(ATTACHMENT.findall(body)):
-            try:
-                r = requests.get(url, timeout=60, headers={'User-Agent': USER_AGENT})
-            except requests.RequestException as e:
-                print(f'{url}: download failed ({e})', file=sys.stderr)
-                continue
-            if not (r.ok and r.content[:5] == b'%PDF-' and len(r.content) <= MAX_PDF):
-                print(f'{url}: not a PDF (or larger than 50 MB), skipped', file=sys.stderr)
-                continue
-            doi = doi_in_pdf(r.content, dois) or (named[0] if len(named) == 1 else '')
-            if not doi:
-                print(f'{url}: no ticked DOI in the PDF or its comment, skipped', file=sys.stderr)
-                continue
+        if doi and doi not in found:
             os.makedirs(pdf_dir, exist_ok=True)
-            with open(os.path.join(pdf_dir, slug(doi) + '.pdf'), 'wb') as f:
-                f.write(r.content)
-            saved[doi] = url
-    return saved
+            shutil.copyfile(path, os.path.join(pdf_dir, slug(doi) + '.pdf'))
+            found[doi] = str(path)
+    return found
 
 
 def strip_references(text):
@@ -426,25 +411,20 @@ def selfcheck():
         {'pdf_url': 'https://arxiv.org/pdf/1', 'version': 'acceptedVersion'},  # arXiv, whatever the label
         {'pdf_url': 'd'}]}) == ['a', 'b']                                     # version unknown
 
-    # PDFs attached to the candidate issue, matched by DOI, with the downloads faked
-    pdf = one_page_pdf('CHI 26, Yokohama https://doi.org/10.1145/3706598.37\n14133 ACM')
-    files = {'https://github.com/user-attachments/files/1/paper.pdf': pdf,
-             'https://github.com/user-attachments/files/2/other.pdf': one_page_pdf('no doi here'),
-             'https://github.com/user-attachments/files/3/notes.pdf': b'<!DOCTYPE html>'}
-    global requests
-    real, requests = requests, type('fake', (), {'RequestException': Exception, 'get': staticmethod(
-        lambda url, **_: type('r', (), {'ok': True, 'content': files[url]}))})
+    # PDF inbox: any file name, matched by the DOI in the PDF or a <DOI>.pdf file name
     dois = ['10.1145/3706598.3714133', '10.1145/3706598.371413', '10.1145/1']
-    comments = [{'author_association': 'OWNER', 'body': f'Here: [paper.pdf]({list(files)[0]})'},
-                {'author_association': 'NONE', 'body': f'mine for 10.1145/1 [x]({list(files)[1]})'},
-                {'author_association': 'MEMBER', 'body': f'10.1145/1 [other.pdf]({list(files)[1]}) [n]({list(files)[2]})'}]
-    pdf_dir = os.path.join('extraction_work', 'selfcheck_pdfs')
-    try:
-        saved = issue_pdfs(comments, dois, pdf_dir)
-    finally:
-        requests = real
-    assert saved == {'10.1145/3706598.3714133': list(files)[0], '10.1145/1': list(files)[1]}, saved
-    assert get_pdf('10.1145/1', {}, pdf_dir, 'no_such_dir') == (os.path.join(pdf_dir, '10.1145_1.pdf'), 'own copy')
+    with tempfile.TemporaryDirectory() as tmp:
+        inbox, pdf_dir = Path(tmp, 'inbox'), os.path.join(tmp, 'pdfs')
+        (inbox / 'chi').mkdir(parents=True)
+        (inbox / 'chi' / 'Paper Final.PDF').write_bytes(one_page_pdf('CHI 26 https://doi.org/10.1145/3706598.37\n14133 ACM'))
+        (inbox / '10.1145_1.pdf').write_bytes(one_page_pdf('no doi printed'))
+        (inbox / 'unrelated.pdf').write_bytes(one_page_pdf('https://doi.org/10.1109/other'))
+        (inbox / 'broken.pdf').write_bytes(b'<!DOCTYPE html>')
+        found = inbox_pdfs(inbox, dois, pdf_dir)
+        assert {doi: Path(p).name for doi, p in found.items()} == {
+            '10.1145/3706598.3714133': 'Paper Final.PDF', '10.1145/1': '10.1145_1.pdf'}, found
+        assert get_pdf('10.1145/1', {}, pdf_dir, tmp) == (os.path.join(pdf_dir, '10.1145_1.pdf'), 'own copy')
+        assert 'CHI 26' in pdf_text(os.path.join(pdf_dir, '10.1145_3706598.3714133.pdf'))
     print('self-check ok')
 
 
@@ -471,8 +451,8 @@ if __name__ == '__main__':
     parser.add_argument('--out', default='proposed.csv', help='proposed rows (bib entries go next to it as .bib)')
     parser.add_argument('--pdf-dir', default='pdfs', help='your own PDFs, named <DOI with / as _>.pdf')
     parser.add_argument('--work-dir', default='extraction_work', help='downloaded PDFs and extracted texts')
-    parser.add_argument('--issue-comments', metavar='JSONL',
-                        help='comments of the candidate issue (one JSON object per line): attached PDFs go to --pdf-dir')
+    parser.add_argument('--pdf-inbox', metavar='DIR',
+                        help='PDFs with any file name (e.g. the private PDF repository), matched by DOI; copied to --pdf-dir')
     parser.add_argument('--selfcheck', action='store_true')
     args = parser.parse_args()
 
@@ -483,11 +463,9 @@ if __name__ == '__main__':
         parser.error('give a file with DOIs')
 
     dois = read_dois(args.dois)
-    if args.issue_comments:
-        with open(args.issue_comments, encoding='utf-8') as f:
-            comments = [json.loads(line) for line in f if line.strip()]
-        for doi, url in issue_pdfs(comments, dois, args.pdf_dir).items():
-            print(f'{doi}: PDF from the issue ({url})', file=sys.stderr)
+    if args.pdf_inbox and os.path.isdir(args.pdf_inbox):
+        for doi, path in inbox_pdfs(args.pdf_inbox, dois, args.pdf_dir).items():
+            print(f'{doi}: PDF from the inbox ({path})', file=sys.stderr)
     rows, entries = extract(dois, args.pdf_dir, args.work_dir)
     rows.to_csv(args.out, index=False)
     bib_path = os.path.splitext(args.out)[0] + '.bib'

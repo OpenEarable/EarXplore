@@ -23,6 +23,7 @@ Thumbs.db
 
 # Step 2: PDFs and extracted texts are copyrighted, never commit them
 /pdfs/
+/pdf_inbox/
 /extraction_work/
 /proposed.csv
 /proposed.bib

@@ -53,8 +53,8 @@ def body(df, with_reasons=True):
              'then add the label **`accepted`** to this issue.',
              '',
              'ACM\'s site blocks the bot, so ACM papers are otherwise categorised from title and abstract only. '
-             'For full text, drag the PDF into a comment here before adding the label (only PDFs that may be shared, '
-             'e.g. CC-BY). It is matched by the DOI printed in the PDF, or write the DOI in the same comment.']
+             'For full text, upload their PDFs to the private PDF repository before adding the label '
+             '(any file name; see AUTOMATED_UPDATES.md). Do not attach PDFs here: issue attachments are public.']
     for decision, heading in GROUPS:
         group = df[df['decision'] == decision]
         if group.empty:
@@ -102,8 +102,8 @@ def pr_body(categorised, review, issue, run_url):
               'The IDs are provisional: at the merge, the studies are numbered after the last study in data.csv.',
               '',
               'Studies without full text ("no open-access PDF" in Extraction) were categorised from title and abstract only, '
-              'so check them more closely. To categorise them from the full text instead, attach their PDFs '
-              f'in a comment on #{issue}, then remove and add the label `accepted` there again. '
+              'so check them more closely. To categorise them from the full text instead, upload their PDFs '
+              f'to the private PDF repository, then remove and add the label `accepted` on #{issue} again. '
               'This reruns the whole batch and replaces this branch, so do it before correcting values.']
     return '\n'.join(lines) + '\n'
 
