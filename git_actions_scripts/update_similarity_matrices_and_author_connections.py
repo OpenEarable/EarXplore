@@ -417,15 +417,20 @@ def openalex_works(dois):
     key = {'api_key': os.getenv('OPENALEX_API_KEY')} if os.getenv('OPENALEX_API_KEY') else {}
     works, dois = {}, sorted(dois)
     for start in range(0, len(dois), 50):
-        url = 'https://api.openalex.org/works?' + urllib.parse.urlencode({
-            **key, 'filter': 'doi:' + '|'.join(dois[start:start + 50]), 'per-page': 50,
-            'select': 'id,doi,referenced_works'})
         for attempt in range(4):
+            url = 'https://api.openalex.org/works?' + urllib.parse.urlencode({
+                **key, 'filter': 'doi:' + '|'.join(dois[start:start + 50]), 'per-page': 50,
+                'select': 'id,doi,referenced_works'})
             try:
                 with urllib.request.urlopen(url, timeout=60) as response:
                     answer = json.load(response)
                 break
             except urllib.error.HTTPError as e:
+                if e.code in (401, 403) and key:
+                    # the key is optional: a rejected one (mistyped or expired secret) must not stop the run
+                    print(f'OpenAlex rejected OPENALEX_API_KEY (HTTP {e.code}); continuing without it, please renew the secret')
+                    key = {}
+                    continue
                 if e.code != 429 or attempt == 3:
                     raise
                 time.sleep(30)

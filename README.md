@@ -132,7 +132,7 @@ Settings go into a `.env` file in the repository root (never commit it). Only `S
   gzip_types text/css application/javascript;
   ```
 
-- *Fill in from your PDF* answers after 10 to 30 seconds (5 analyses per day and IP address), so the WSGI server and the proxy must allow requests of at least 60 seconds, e.g. `gunicorn --timeout 120` and `proxy_read_timeout 120s;`. The PDF is only held in memory and its text is sent to the LLM endpoint.
+- *Fill in from your PDF* answers after 10 to 30 seconds (5 analyses per day and IP address), so the WSGI server and the proxy must allow requests of at least 60 seconds, e.g. `gunicorn --timeout 120` and `proxy_read_timeout 120s;`. The proxy must also accept uploads of 20 MB: nginx allows only 1 MB by default, so set `client_max_body_size 21m;`. The PDF is only held in memory and its text is sent to the LLM endpoint.
 - Changes to the data and configuration show on the next page load; changes to the code need a restart.
 - Optional: a 1200×630 PNG at `static/images/og-image.png` becomes the preview image when the site is shared.
 
