@@ -17,6 +17,7 @@ Thumbs.db
 # Candidate pipeline outputs (datasets/candidates/seen.csv is state and IS committed)
 /candidates.csv
 /rejected.csv
+/screened.csv
 /*_raw.csv
 /test.csv
 
