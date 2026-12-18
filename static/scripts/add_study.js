@@ -62,6 +62,8 @@ function fillField(inputs, name, value) {
   return leftover;
 }
 
+const PREFILL_MAX_BYTES = 20 * 1024 * 1024;  // as in app.py
+
 async function prefillFromPdf() {
   const button = document.getElementById("prefillBtn");
   const status = document.getElementById("prefillStatus");
@@ -72,9 +74,12 @@ async function prefillFromPdf() {
     status.textContent = "Please choose a PDF first.";
     return;
   }
+  if (file.size > PREFILL_MAX_BYTES) {
+    status.textContent = "The PDF is larger than 20 MB. Please fill in the form by hand.";
+    return;
+  }
   const body = new FormData();
   body.append("pdf", file);
-  body.append("doi", document.getElementById("prefillDoi").value);
   button.disabled = true;
   status.textContent = "Analysing the paper, this takes about a minute ...";
   try {
@@ -83,9 +88,12 @@ async function prefillFromPdf() {
       headers: { "X-CSRFToken": studyForm.querySelector("input[name=csrf_token]").value },
       body,
     });
+    // errors of the web server in front of the app (e.g. its upload limit) come as HTML, not JSON
     const data = response.status === 429
       ? { ok: false, message: "You have reached the daily limit for PDF analyses. Please fill in the form by hand." }
-      : await response.json();
+      : response.status === 413
+        ? { ok: false, message: "The PDF is too large for the server. Please fill in the form by hand." }
+        : await response.json().catch(() => ({ ok: false, message: `The PDF could not be analysed (server error ${response.status}).` }));
     if (!data.ok) {
       status.textContent = data.message || "The PDF could not be analysed.";
       return;

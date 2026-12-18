@@ -864,7 +864,7 @@ def prefill_from_pdf():
             return jsonify({"ok": False, "message": "No text could be read from this PDF (scanned?)."}), 200
 
         notes, meta = [], {}
-        found = search.DOI_RE.search(request.form.get('doi', '')) or search.DOI_RE.search(text[:5000])
+        found = search.DOI_RE.search(text[:5000])
         doi = found.group(0).rstrip('.').lower() if found else ''
         if doi:
             try:
