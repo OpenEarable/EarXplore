@@ -37,6 +37,7 @@ import os
 import re
 import sys
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import requests
@@ -49,8 +50,10 @@ import screen_candidates as screen  # noqa: E402  (LLM call, similar-study finde
 
 load_dotenv()
 
-DATA_PATH = 'datasets/data.csv'
-EXPLANATIONS_PATH = 'datasets/explanations.csv'
+# absolute, so the website (app.py, any working directory) can use this module too
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_PATH = os.path.join(ROOT, 'datasets', 'data.csv')
+EXPLANATIONS_PATH = os.path.join(ROOT, 'datasets', 'explanations.csv')
 MAX_TEXT = 60000        # characters of full text per call (~15k tokens)
 N_EXAMPLES = 2
 
@@ -369,33 +372,47 @@ def similar_studies(finder, study):
     return examples.assign(Location=examples['location']).head(N_EXAMPLES)
 
 
+def categorise_study(study, text, context, llm=screen.ask_llm, panels=tuple(PANELS), workers=1):
+    """One study (ID, Title, Abstract, ...) and its full text -> (row with category columns, review lines).
+
+    workers > 1 asks the panels in parallel (the website's PDF prefill, where someone waits)."""
+    vocab, explanations, finder = context
+    examples = similar_studies(finder, study)
+
+    def ask(panel):
+        model = panel_model(panel)
+        system = None if model else system_prompt(panel, vocab, explanations)
+        try:
+            return llm(system, user_prompt(panel, study, text, examples), 3000, model or fallback_model() or None)
+        except requests.RequestException as e:
+            print(f'  {panel}: LLM call failed: {e}', file=sys.stderr)
+            return ''
+
+    with ThreadPoolExecutor(workers) as pool:
+        answers = list(pool.map(ask, panels))
+    row, lines = dict(study), []
+    for panel, answer in zip(panels, answers):
+        for column, (value, evidence, flags) in parse_answer(panel, answer, text, vocab).items():
+            if not text:
+                flags = ['no full text, only title and abstract'] + flags
+            row[column] = value
+            lines.append({'ID': study['ID'], 'Title': study['Title'], 'panel': panel, 'column': column,
+                          'field': short(column), 'value': value, 'evidence': evidence, 'flag': flags})
+    extra = consistency_flags(row)
+    for line in lines:
+        if line['column'] in extra:
+            line['flag'].append(extra[line['column']])
+        line['flag'] = '; '.join(line['flag'])
+    return row, lines
+
+
 def categorise(studies, work_dir, data, llm=screen.ask_llm, panels=tuple(PANELS)):
     """Returns (rows with category columns, review lines)."""
-    vocab, explanations, finder = make_context(data)
+    context = make_context(data)
     rows, review = [], []
     for i, (_, study) in enumerate(studies.iterrows(), 1):
-        text = read_text(study['doi'], work_dir)
-        examples = similar_studies(finder, study)
-        row, lines = study.to_dict(), []
-        for panel in panels:
-            model = panel_model(panel)
-            system = None if model else system_prompt(panel, vocab, explanations)
-            try:
-                answer = llm(system, user_prompt(panel, study, text, examples), 3000, model or fallback_model() or None)
-            except requests.RequestException as e:
-                answer = ''
-                print(f'  {panel}: LLM call failed: {e}', file=sys.stderr)
-            for column, (value, evidence, flags) in parse_answer(panel, answer, text, vocab).items():
-                if not text:
-                    flags = ['no full text, only title and abstract'] + flags
-                row[column] = value
-                lines.append({'ID': study['ID'], 'Title': study['Title'], 'panel': panel, 'column': column,
-                              'field': short(column), 'value': value, 'evidence': evidence, 'flag': flags})
-        extra = consistency_flags(row)
+        row, lines = categorise_study(study, read_text(study['doi'], work_dir), context, llm, panels)
         for line in lines:
-            if line['column'] in extra:
-                line['flag'].append(extra[line['column']])
-            line['flag'] = '; '.join(line.pop('flag'))
             line.pop('column')
         review += lines
         rows.append(row)

@@ -137,3 +137,29 @@ h3, h4 {
     flex-direction: column;
   }
 }
+/* Fields suggested from an uploaded PDF (add_study.js, prefill) */
+.prefill-box {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px 16px;
+}
+
+.prefilled {
+  border-left: 3px solid #f0ad4e;
+  padding-left: 8px;
+}
+
+.prefilled.prefill-flagged {
+  border-left-color: #c8371e;
+}
+
+.prefilled > .form-label::after {
+  content: " (suggested)";
+  font-weight: normal;
+  color: #8a6d3b;
+}
+
+.prefilled.prefill-flagged > .form-label::after {
+  content: " (suggested, please check)";
+  color: #c8371e;
+}

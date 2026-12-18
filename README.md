@@ -147,6 +147,14 @@ The endpoint must accept OpenAI-style chat-completions requests (`POST` with `Au
 
 If these variables are missing, `/api/chat` returns a configuration error to the client instead of crashing the server.
 
+### Fill in from PDF (Add Study form)
+
+The *Add Study* form can suggest all fields from an uploaded PDF (`/api/prefill`, 5 per day per IP).
+It uses the same LLM categorisation as the update pipeline ([AUTOMATED_UPDATES.md](AUTOMATED_UPDATES.md)),
+so it needs `LLM_API_URL`, `LLM_API_KEY` and `LLM_MODEL_CATEGORISATION` (or one `LLM_MODEL_<PANEL>` per panel),
+not EarBot's `LLM_MODEL`. Without them the form says that the feature is not set up. The PDF is only held in
+memory; the answer takes about 10-30 seconds, so a proxy or gunicorn timeout must allow at least 60 seconds.
+
 ### Similarity recomputation (embeddings)
 
 ```bash

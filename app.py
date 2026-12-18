@@ -1058,6 +1058,70 @@ def submit_study():
         traceback.print_exc()
         return jsonify({"success": False, "message": str(e)}), 500
 
+PREFILL_MAX_BYTES = 20 * 1024 * 1024
+PREFILL_MAX_PAGES = 40
+
+
+@app.post('/api/prefill')
+@limiter.limit("5 per day")
+def prefill_from_pdf():
+    """Read an uploaded PDF and suggest the Add Study fields (same LLM categorisation as the
+    update pipeline). The PDF is only held in memory and never stored."""
+    if (request.content_length or 0) > PREFILL_MAX_BYTES:
+        return jsonify({"ok": False, "message": "The PDF is larger than 20 MB."}), 413
+    upload = request.files.get('pdf')
+    pdf = upload.read(PREFILL_MAX_BYTES + 1) if upload else b''
+    if not pdf.startswith(b'%PDF-') or len(pdf) > PREFILL_MAX_BYTES:
+        return jsonify({"ok": False, "message": "Please choose a PDF file (at most 20 MB)."}), 400
+    try:
+        # imported here: the rest of the site keeps working if these extra dependencies are missing
+        import io, sys
+        scripts = os.path.join(os.path.dirname(__file__), 'git_actions_scripts')
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        from pypdf import PdfReader
+        import categorise_proposed as categorise
+        extract, search = categorise.extract, categorise.extract.search
+        if not (os.getenv('LLM_API_URL') and os.getenv('LLM_API_KEY')) or not (
+                categorise.fallback_model() or all(categorise.panel_model(p) for p in categorise.PANELS)):
+            return jsonify({"ok": False, "message": "Filling in from a PDF is not set up on this server."}), 200
+
+        # ponytail: page cap only; run pypdf in a subprocess with a timeout if hostile PDFs become a problem
+        pages = PdfReader(io.BytesIO(pdf)).pages[:PREFILL_MAX_PAGES]
+        text = extract.strip_references('\n'.join(page.extract_text() or '' for page in pages))
+        if len(text) < 1000:
+            return jsonify({"ok": False, "message": "No text could be read from this PDF (scanned?)."}), 200
+
+        notes, meta = [], {}
+        found = search.DOI_RE.search(request.form.get('doi', '')) or search.DOI_RE.search(text[:5000])
+        doi = found.group(0).rstrip('.').lower() if found else ''
+        if doi:
+            try:
+                crossref = extract.fetch_crossref(doi)
+            except requests.RequestException:
+                crossref, notes = {}, notes + [f"DOI {doi} was not found; check title, authors and year."]
+            openalex = extract.fetch_openalex(doi)
+            row, _, _ = extract.build_entry(0, doi, crossref, openalex, extract.fetch_publisher(doi), text, {})
+            meta = {'title': row['Title'], 'authors': row['Authors'], 'Year': row['Year'],
+                    'venue': (crossref.get('container-title') or [''])[0], 'link': row['Study Link'],
+                    'abstract': row['Abstract'], 'keywords': row['Keywords']}
+        else:
+            notes.append("No DOI found in the PDF: please fill in title, authors, venue, year and link yourself.")
+
+        data = pd.read_csv(categorise.DATA_PATH, dtype=str, keep_default_na=False)
+        study = {'ID': 'new', 'Title': meta.get('title', ''), 'Abstract': meta.get('abstract') or text[:2000]}
+        row, lines = categorise.categorise_study(study, text, categorise.make_context(data),
+                                                 workers=len(categorise.PANELS))
+        if all('no answer from the LLM' in line['flag'] for line in lines):
+            return jsonify({"ok": False, "message": "The categorisation service did not answer. Please try again later."}), 200
+        fields = {line['column']: {'value': line['value'], 'evidence': line['evidence'], 'flag': line['flag']}
+                  for line in lines if 'no answer from the LLM' not in line['flag']}
+        return jsonify({"ok": True, "meta": {k: v for k, v in meta.items() if v}, "fields": fields, "notes": notes}), 200
+    except Exception:
+        traceback.print_exc()
+        return jsonify({"ok": False, "message": "The PDF could not be analysed. Please fill in the form by hand."}), 200
+
+
 @app.route('/submit_mistake', methods=['POST'])
 def submit_mistake():
     try:
