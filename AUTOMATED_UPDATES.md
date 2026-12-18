@@ -66,6 +66,8 @@ Papers shown once are remembered (`datasets/candidates/seen.csv`) and not shown 
 ### 2. Tick the papers to include, then add the label `accepted`
 
 Tick whatever should go in, regardless of the LLM's decision. Unticked papers are simply ignored.
+For ticked ACM papers, drag their PDFs into a comment first (see
+[Papers without an open-access PDF](#papers-without-an-open-access-pdf)).
 Adding `accepted` starts step 2; after it finishes, the issue gets a comment with the PR link.
 Larger batches take a while (the job limit is 3 hours).
 
@@ -130,8 +132,22 @@ skipped, so overlapping periods are harmless. For a large backfill, expect a lon
 ## Papers without an open-access PDF
 
 Only published versions and accepted manuscripts are read, never preprints. ACM papers are free to
-read but cannot be downloaded automatically, so they are usually categorised from title and
-abstract. To use a PDF you have, run step 2 locally (PDFs and extracted texts are never committed):
+read (CC-BY), but `dl.acm.org` answers scripts with a bot check (HTTP 403), so the workflow cannot
+download them. Without a PDF a paper is categorised from title and abstract only.
+
+**Attach the PDF to the candidate issue.** Open the paper's DOI link, download the PDF and drag it
+into a comment on the issue, before adding `accepted`. Several PDFs may go into one comment.
+
+- The PDF is matched by the DOI printed on its first pages (ACM, IEEE and Springer print it).
+  If it has none, write the DOI in the same comment, with only that one PDF.
+- Only comments of people with write access to the repository count.
+- A later comment replaces an earlier PDF for the same paper.
+- Issue attachments are public in a public repository, so attach only PDFs that may be shared
+  (CC-BY, ACM Open). For others, use the local run below.
+- PDFs added after the run: attach them, then remove and add `accepted` again. This reruns the
+  batch and replaces the PR branch, so do it before correcting values in the PR.
+
+**Or run step 2 locally** (PDFs and extracted texts are never committed):
 
 ```bash
 # DOIs one per line in dois.txt; PDFs saved as pdfs/<DOI with / replaced by _>.pdf
@@ -165,5 +181,6 @@ python git_actions_scripts/update_similarity_matrices_and_author_connections.py
 - **Co-authors** are read from `bibtexs.bib`.
 - **Vocabulary:** the LLM may only use values that already exist in `data.csv` (plus flagged new
   ones), so typos in `data.csv` spread. Fix them there.
-- **Copyright:** PDFs and full texts never enter the repository. The review download contains
+- **Copyright:** PDFs and full texts never enter the repository (PDFs attached to an issue are
+  GitHub attachments, not files in the repository). The review download contains
   short quotes from the papers and is deleted after 30 days.
