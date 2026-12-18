@@ -84,6 +84,26 @@
     <h4>Add Study</h4>
     <p>Please provide information about your published research on earable interaction. You don't have to provide all the information on your study, although this will make the process of reviewing your study and adding it to the database much faster.</p>
     
+    <div class="prefill-box mb-4">
+      <h5 class="section-header">Fill in from your PDF (optional)</h5>
+      <p class="small mb-2">Upload the paper and we suggest the fields below. Suggested fields are marked; hover over one to see the passage it is based on. Please check every field before submitting. The PDF is not stored; its text is processed by the KIT KI-Toolbox to make the suggestions. This takes about a minute.</p>
+      <div class="row g-2 align-items-end">
+        <div class="col-md-6">
+          <label for="prefillPdf" class="form-label">PDF (at most 20 MB)</label>
+          <input type="file" class="form-control" id="prefillPdf" accept="application/pdf">
+        </div>
+        <div class="col-md-4">
+          <label for="prefillDoi" class="form-label">DOI (optional)</label>
+          <input type="text" class="form-control" id="prefillDoi" placeholder="10.1145/...">
+        </div>
+        <div class="col-md-2">
+          <button type="button" class="btn btn-outline-dark w-100" id="prefillBtn">Analyse</button>
+        </div>
+      </div>
+      <div id="prefillStatus" class="small mt-2" role="status" aria-live="polite"></div>
+      <ul id="prefillNotes" class="small mt-1 mb-0"></ul>
+    </div>
+
     <form id="studyForm" action="{{ url_for('submit_study') }}" method="POST">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       {# Honeypot: visually hidden; real users never fill it, bots do #}

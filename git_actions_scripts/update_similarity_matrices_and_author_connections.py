@@ -1,5 +1,10 @@
 import os
 import sys
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import numpy as np
 import pandas as pd
 import re
@@ -288,9 +293,10 @@ def convert_string_to_list(embedding_str):
     
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=GEMINI_API_KEY)
 
 def get_gemini_embeddings(abstract):
+    # created here, so GEMINI_API_KEY is only needed when there are new abstracts to embed
+    client = genai.Client(api_key=GEMINI_API_KEY)
     result = client.models.embed_content(
         model="gemini-embedding-001",
         contents=abstract,
@@ -300,7 +306,8 @@ def get_gemini_embeddings(abstract):
         raise ValueError("No embeddings returned from API.")
     return result.embeddings[0].values
 
-abstract_embeddings_df = pd.read_csv('datasets/abstract_similarity/data_with_embeddings.csv')
+# index_col=0: the file is written with its index, so reading without it added a column on every run
+abstract_embeddings_df = pd.read_csv('datasets/abstract_similarity/data_with_embeddings.csv', index_col=0)
 abstract_embeddings_df['Gemini-Embedding'] = abstract_embeddings_df['Gemini-Embedding'].apply(convert_string_to_list)
 ids_with_embeddings = abstract_embeddings_df['ID'].to_numpy(dtype=int)
 dataset_ids = df['ID'].to_numpy(dtype=int)
@@ -383,3 +390,65 @@ for idx_i, id_i in enumerate(ids):
             coauthor_matrix.loc[id_j, id_i] = 1  # symmetric
 
 coauthor_matrix.to_csv('datasets/interconnections/coauthor_matrix.csv')
+
+
+## Citation Update
+# Rebuilt from scratch on every run from the reference lists in OpenAlex
+# (referenced_works): row ID cites column ID. OpenAlex has already linked each
+# reference to a work ID, so no PDFs, GROBID or manual matching are needed.
+# Studies without a DOI or without a reference list in OpenAlex get no outgoing
+# links (they can still be cited by others). OPENALEX_API_KEY is optional.
+DOI_RE = re.compile(r'10\.\d{4,9}/[^\s{}"]+')
+
+def bibtex_dois(path='datasets/bibtexs.bib'):
+    """{study ID: DOI} from the doi field of each entry, else its url."""
+    with open(path, encoding='utf-8') as f:
+        raw = f.read()
+    dois = {}
+    for study_id, body in re.findall(r'@\w+\s*\{\s*(\d+)_[^,]*,(.*?)\n\}', raw, re.S):
+        fields = {k.lower(): v for k, v in re.findall(r'^\s*(\w+)\s*=\s*\{(.*)\}\s*,?\s*$', body, re.M)}
+        doi = DOI_RE.search(fields.get('doi') or fields.get('url', ''))
+        if doi:
+            dois[int(study_id)] = doi.group(0).lower()
+    return dois
+
+def openalex_works(dois):
+    """{DOI: OpenAlex work}, 50 DOIs per request, with a wait-and-retry on rate limits."""
+    key = {'api_key': os.getenv('OPENALEX_API_KEY')} if os.getenv('OPENALEX_API_KEY') else {}
+    works, dois = {}, sorted(dois)
+    for start in range(0, len(dois), 50):
+        url = 'https://api.openalex.org/works?' + urllib.parse.urlencode({
+            **key, 'filter': 'doi:' + '|'.join(dois[start:start + 50]), 'per-page': 50,
+            'select': 'id,doi,referenced_works'})
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    answer = json.load(response)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or attempt == 3:
+                    raise
+                time.sleep(30)
+        for work in answer['results']:
+            works[work['doi'].lower().removeprefix('https://doi.org/')] = work
+    return works
+
+citation_ids = df['ID'].astype(int).tolist()
+study_dois = {i: doi for i, doi in bibtex_dois().items() if i in citation_ids}
+works = openalex_works(set(study_dois.values()))
+id_by_work = {works[doi]['id']: i for i, doi in study_dois.items() if doi in works}
+
+citation_matrix = pd.DataFrame(0, index=citation_ids, columns=citation_ids)
+without_references = []
+for i in citation_ids:
+    references = works.get(study_dois.get(i), {}).get('referenced_works') or []
+    if not references:
+        without_references.append(i)
+    for reference in references:
+        cited = id_by_work.get(reference)
+        if cited is not None and cited != i:
+            citation_matrix.at[i, cited] = 1
+
+print(f'Citations: {int(citation_matrix.values.sum())} links; '
+      f'no reference list in OpenAlex for IDs {without_references}')
+citation_matrix.to_csv('datasets/interconnections/citation_matrix.csv')
