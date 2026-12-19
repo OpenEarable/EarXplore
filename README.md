@@ -162,7 +162,16 @@ python bibtex_metadata.py
 python git_actions_scripts/update_similarity_matrices_and_author_connections.py
 ```
 
-The citation matrix is rebuilt on every run from the reference lists in [OpenAlex](https://openalex.org/) (`referenced_works`): row ID cites column ID. No PDFs, GROBID or manual matching are needed. Studies without a DOI in their BibTeX entry, or without a reference list in OpenAlex, get no outgoing links; the run lists them. A citation of another version of a study (e.g. the journal extension of a conference paper) is not counted. The former GROBID-based computation is kept in `computation_notebooks/grobid_citations_metadata.ipynb`. The other notebooks in that folder made the initial computations and contain the analyses in the paper.
+The other notebooks in `computation_notebooks/` made the initial computations and contain the analyses in the paper.
+
+#### Citation matrix (OpenAlex)
+
+`datasets/interconnections/citation_matrix.csv` (row ID cites column ID, shown in the Timeline View) is built from [OpenAlex](https://openalex.org/), in the *Citation Update* section of the update script above, and rebuilt on every run:
+
+1. The DOI of every study is read from `datasets/bibtexs.bib` and looked up in OpenAlex, which gives the study's OpenAlex ID.
+2. Each study's reference list in OpenAlex (`referenced_works`) is a list of OpenAlex IDs, already resolved by OpenAlex. Study A cites study B if B's OpenAlex ID is in A's list.
+
+No PDFs, GROBID or manual matching are needed. A study without a DOI in its BibTeX entry, or not in OpenAlex, has no OpenAlex ID: it neither cites nor is cited in the matrix. A study whose reference list is missing in OpenAlex cites nothing but can still be cited. The run lists both cases. A citation of another version of a study (e.g. the journal extension of a conference paper) is not counted. The citation matrix was formerly extracted from the PDFs with GROBID; that computation is kept in `computation_notebooks/grobid_citations_metadata.ipynb`, and its reference lists in `datasets/interconnections/extracted_citations/`, but neither is used any more.
 
 ### Reusing EarXplore for another field
 

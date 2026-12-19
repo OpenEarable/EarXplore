@@ -19,7 +19,7 @@ There is no build step, no database server and no test suite. The data lives in 
 | `datasets/data.csv` | One row per study, hand-annotated columns only, ordered by Year then ID. |
 | `datasets/bibtexs.bib` | One entry per study; the only source of the bibliographic columns. |
 | `datasets/explanations.csv` | Tooltip text, one row per `data.csv` column. |
-| `datasets/{abstract_similarity,database_similarity,interconnections}/` | Derived matrices (see below). `interconnections/extracted_citations/paper_<ID>_citations.bib` are the GROBID-extracted reference lists. |
+| `datasets/{abstract_similarity,database_similarity,interconnections}/` | Derived matrices (see below). `interconnections/extracted_citations/paper_<ID>_citations.bib` are the GROBID-extracted reference lists of the former citation matrix, no longer used. |
 | `templates/base.html` | Layout, sidebar, modals, chatbot; passes all server data to the browser as `data-*` attributes on `<body>`. |
 | `static/scripts/dataUtility.mjs` | Shared frontend hub: reads the `data-*` attributes, `filterData`, `showStudyModal`, `studyTableHTML` (the study tables in the pop-ups), colour scales, downloads. |
 | `static/scripts/base.mjs` | Sidebar wiring, filter persistence, chatbot UI. |
@@ -66,7 +66,7 @@ Frontend changes cannot be checked this way: say so when you hand over, and ask 
 | `database_similarity/normalized_database_similarity.csv` | update script, `database_similarity.ipynb` | The script uses explicit column lists (`single_value_columns`, `multi_value_and_string_columns`, ...). A new criterion is ignored until it is added there and in the notebook. |
 | `abstract_similarity/data_with_embeddings.csv` (+ `abstract_similarity.csv`, `normalized_abstract_similarity.csv`) | update script, `abstract_similarity.ipynb` | Needs `GEMINI_API_KEY`. Only IDs missing from `data_with_embeddings.csv` get embedded, so changing an existing abstract does not refresh its embedding. Remove that row first to re-embed it. |
 | `interconnections/coauthor_matrix.csv` | update script, `author_connections_timeline.ipynb` | Exact (case-insensitive) author-name overlap, using the BibTeX author lists. |
-| `interconnections/citation_matrix.csv` | `grobid_citations_metadata.ipynb` only | Row cites column. Needs the PDFs and a GROBID server; never updated automatically. |
+| `interconnections/citation_matrix.csv` | update script | Row cites column. Built from the OpenAlex reference lists (`referenced_works`) of the BibTeX DOIs; `OPENALEX_API_KEY` is optional. Studies without a DOI or not in OpenAlex get no links. The former GROBID computation (`grobid_citations_metadata.ipynb`, needs the PDFs) is no longer used. |
 
 Do not hand-edit these files. The GitHub Action regenerates and commits them after every merged PR into `master`, so run the update script locally if your change affects them (for example an edited keyword in the `.bib`, which feeds the Database Similarity). Otherwise the bot commit will produce a diff you did not expect. The notebooks predate the BibTeX-only metadata and read `data.csv` directly; use `bibtex_metadata.load_study_data()` when re-running them.
 
