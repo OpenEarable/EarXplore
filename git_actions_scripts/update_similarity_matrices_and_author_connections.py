@@ -167,8 +167,9 @@ def extract_performance_value(value):
     except ValueError:
         return np.nan
 
-# Recode values for later calculations
-df_transformed = df.copy()
+# Recode values for later calculations. N/A is a missing value, as in the paper's computation
+# (pd.read_csv's default): two studies that both give N/A are not similar in that criterion.
+df_transformed = df.replace('N/A', np.nan)
 df_transformed = df_transformed.drop(columns=['Main Author', 'Year', 'Study Link', 'Abstract', 'Title', 'Authors'])
 
 # Apply the transformation to each column in single_value_columns
